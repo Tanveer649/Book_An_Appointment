@@ -9,8 +9,10 @@
 
     var isNewPatient = Model.Summary.PatientType != "registered";
     var editIcon = "<svg width=\"13\" height=\"13\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M12 20h9\" /><path d=\"M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z\" /></svg>";
-    var showRegFee = isNewPatient && Model.Summary.RegistrationFee > 0;
-    var total = Book_An_Appointment1.Helpers.Fee.Total(Model.Summary.ConsultationFee, isNewPatient ? Model.Summary.RegistrationFee : 0);
+    // Amounts from GetConsultationCharges for this patient (ReviewAndConfirmation.LoadChargesAsync):
+    // the HIS includes the registration fee whenever it is due — new patients and registered ones with UHID 0
+    var showRegFee = Model.Summary.RegistrationFee > 0;
+    var total = Book_An_Appointment1.Helpers.Fee.Total(Model.Summary.ConsultationFee, Model.Summary.RegistrationFee);
 }
 
 @section Styles {

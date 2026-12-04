@@ -33,5 +33,26 @@ namespace Book_An_Appointment1.Services.Implementations
 
             return response?.Data;
         }
+
+        // Charges for one patient (Review page): consultation ("CL") + registration fee, as the HIS decides for
+        // this patient. registered patient = UHID (registrationNo) + GuestPateintId from VerifyPatientOTP; new patient = 0 / 0.
+        // The HIS spells the parameter "GuestPateintId" — the correct spelling returns 404 (checked against the live API).
+        public async Task<List<ConsultationItem>?> GetPatientChargesAsync(
+            int facilityId, int doctorId, string? registrationNo, string? guestPatientId)
+        {
+            static string IdOrZero(string? v) => long.TryParse(v?.Trim(), out var n) && n > 0 ? n.ToString() : "0";
+
+            var url = ApiUrlBuilder.BuildUrl(ApiRoutes.GetConsultationCharges, "GetConsultationParams",
+                new Dictionary<string, string>
+                {
+                    { "facilityCode", facilityId.ToString() },
+                    { "doctorId", doctorId.ToString() },
+                    { "registrationNo", IdOrZero(registrationNo) },
+                    { "GuestPateintId", IdOrZero(guestPatientId) }
+                });
+
+            var response = await GetAsync<ApiResponse<List<ConsultationItem>>>(url);
+            return response?.Data;
+        }
     }
 }

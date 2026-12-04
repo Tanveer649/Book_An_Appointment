@@ -10,7 +10,7 @@ namespace Book_An_Appointment1.Services.Interfaces
         // facilityId optional: when missing, every facility of this portal is searched
         Task<DoctorMatch?> FindAsync(int doctorId, int? facilityId = null);
 
-        // Consultation fee as on the booking page (Consultation API "CL" → doctorFee fallback); null = unknown
+        // Consultation fee as on the booking page (GetDoctorList doctorFee → Consultation API "CL" fallback); null = unknown
         Task<decimal?> ConsultationFeeAsync(int facilityId, DoctorItem doctor);
     }
 }

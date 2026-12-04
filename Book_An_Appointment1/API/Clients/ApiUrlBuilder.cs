@@ -26,7 +26,11 @@
                     logger.LogWarning("API section '{SectionKey}' not found in configuration.", sectionKey);
                     return baseUrl;
                 }
+                // A value passed by the caller replaces the config value with the same name (case-insensitive),
+                // so a parameter is never sent twice (e.g. registrationNo from config and from the patient).
+                var overridden = new HashSet<string>(dynamicParams?.Keys ?? Enumerable.Empty<string>(), StringComparer.OrdinalIgnoreCase);
                 var queryParams = section.GetChildren()
+                    .Where(x => !overridden.Contains(x.Key))
                     .Select(x => $"{x.Key}={Uri.EscapeDataString(x.Value ?? "")}");
 
                 // Dynamic Parameters passed from method call

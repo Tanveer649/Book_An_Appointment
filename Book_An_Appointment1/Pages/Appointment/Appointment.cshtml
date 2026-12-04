@@ -13,9 +13,7 @@
     if (doc != null)
     {
         var hospital = doc.ConsultingHospitals?.FirstOrDefault();
-        var feeRaw = Model.Wizard.ConsultationFeeList?.FirstOrDefault()?.Price
-                    ?? Model.Wizard.ConsultationFeeList?.FirstOrDefault()?.NetAmount
-                    ?? "0";
+        var feeRaw = string.IsNullOrWhiteSpace(doc.DoctorFee) ? "0" : doc.DoctorFee;   // GetDoctorList "doctorFee"
         var fee = global::Book_An_Appointment1.Pages.Appointment.AppointmentModel.FormatFee(feeRaw);
 
         initialDoctor = new

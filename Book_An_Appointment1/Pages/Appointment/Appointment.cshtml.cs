@@ -273,12 +273,11 @@ namespace Book_An_Appointment1.Pages.Appointment
             var doc = Wizard.SelectedDoctor;
             var hospital = doc?.ConsultingHospitals?.FirstOrDefault();
 
-            var feeRaw = Wizard.ConsultationFeeList?.FirstOrDefault()?.NetAmount
-                           ?? Wizard.ConsultationFeeList?.FirstOrDefault()?.Price
-                           ?? "0";
-            var regFeeRaw = Wizard.RegistrationFeeList?.FirstOrDefault()?.NetAmount
-                           ?? Wizard.RegistrationFeeList?.FirstOrDefault()?.Price
-                           ?? "0";
+            // Consultation fee shown on this page and the next = GetDoctorList "doctorFee".
+            // The amounts actually charged (consultation + registration fee for this patient) are fetched on the
+            // Review page from GetConsultationCharges, once the patient is known (ReviewAndConfirmation.LoadChargesAsync).
+            var feeRaw = string.IsNullOrWhiteSpace(doc?.DoctorFee) ? "0" : doc!.DoctorFee.Trim();
+            var regFeeRaw = "0";
 
             // Another doctor → the remembered date/slot belonged to the previous one
             if (existing.DoctorId != (DoctorId ?? 0) || existing.FacilityId != FacilityId)
@@ -297,13 +296,14 @@ namespace Book_An_Appointment1.Pages.Appointment
             existing.Specialisation = doc?.SpecialisationName ?? "";
             existing.Hospital = hospital?.FacilityName ?? "";
 
-            existing.ConsultationFee = decimal.TryParse(feeRaw, NumberStyles.Any, CultureInfo.InvariantCulture, out var f) ? f : 0;
-            existing.RegistrationFee = decimal.TryParse(regFeeRaw, NumberStyles.Any, CultureInfo.InvariantCulture, out var rf) ? rf : 0;
+            existing.DoctorFee = decimal.TryParse(feeRaw, NumberStyles.Any, CultureInfo.InvariantCulture, out var f) ? f : 0;
+            existing.ConsultationFee = existing.DoctorFee;   // until the Review page fetches this patient's charges
+            existing.RegistrationFee = 0;
 
             SessionHelper.SetAppointmentData(HttpContext.Session, existing);
 
-            _logger.LogInformation("DoctorDetails session saved | Name={N} Hospital={H} Fee={Fee}",
-                existing.DoctorName, existing.Hospital, existing.ConsultationFee);
+            _logger.LogInformation("DoctorDetails session saved | Name={N} Hospital={H} DoctorFee={Fee}",
+                existing.DoctorName, existing.Hospital, existing.DoctorFee);
 
             // Trailing zeros removed for display
             return (FormatFee(feeRaw), FormatFee(regFeeRaw));
@@ -605,29 +605,12 @@ namespace Book_An_Appointment1.Pages.Appointment
 
                 var today = DateTime.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
 
-                var consultationTask = _consultationService.GetConsultationFeeAsync(FacilityId, (DoctorId ?? 0));
+                // Fee on this page = GetDoctorList "doctorFee" (SaveDoctorToSession); GetConsultationCharges is
+                // called on the Review page with the patient's ids, where consultation + registration fee are known.
+                Wizard.Slots = await GetDoctorSlotsAsync(FacilityId, DoctorId ?? 0, Wizard.SelectedDoctor.HospitalLocationId, today);
 
-                var slotsTask = GetDoctorSlotsAsync(FacilityId, DoctorId ?? 0, Wizard.SelectedDoctor.HospitalLocationId, today); 
-
-                await Task.WhenAll(consultationTask, slotsTask);  
-
-                Wizard.Slots = await slotsTask;
-                var consultantResponse = await consultationTask;
-
-                // Consultation Fee
-                Wizard.ConsultationFeeList = consultantResponse?.Where(x => x.ServiceType == "CL").ToList() ?? new();
-
-                // Registration charge in case of Unregister patient
-
-                Wizard.RegistrationFeeList = consultantResponse?
-                                            .Where(x =>
-                                                string.Equals(x.ServiceType, "RF", StringComparison.OrdinalIgnoreCase) &&
-                                                string.Equals(x.ServiceName?.Trim(), "Registration Charges",
-                                                    StringComparison.OrdinalIgnoreCase))
-                                            .ToList() ?? new();
-
-                _logger.LogInformation("LoadDoctorDetails | Slots={S} Fees={F}",
-                    Wizard.Slots.Count, Wizard.ConsultationFeeList.Count);
+                _logger.LogInformation("LoadDoctorDetails | Slots={S} DoctorFee={F}",
+                    Wizard.Slots.Count, Wizard.SelectedDoctor.DoctorFee);
 
             }
             catch (Exception ex)

@@ -206,6 +206,7 @@
     "PaymentOptionUnavailable": "Selected payment option is not available.",
     "OnlinePaymentUnavailable": "Online payment is currently unavailable. Please choose Pay on arrival.",
     "BookingFailed": "Unable to book your appointment. Please try again.",
+    "PatientTitleMissing": "The patient’s title (Mr., Ms. …) is missing in the hospital records. Please contact the hospital to update it, or book as a new patient.",
     "BookingUnavailable": "Booking is currently unavailable. Please try again later.",
     "SelectDoctorAgain": "Please select hospital and doctor again.",
     "InvalidSlot": "Invalid appointment slot. Please select the slot again.",

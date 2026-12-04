@@ -21,12 +21,17 @@ namespace Book_An_Appointment1.Pages.ReviewAndConfimation
         private readonly JsonStringLocalizer _localizer;
         private readonly IAppointmentSlipService _slipService;
         private readonly ISlipIndex _slipIndex;
+        private readonly ITitleService _titleService;
+        private readonly IConsultationService _consultationService;
         public ReviewAndConfirmationViewModel Summary { get; set; } = new();
         public record CreateAppointmentPostRequest(string? PaymentType);
 
         public ReviewAndConfirmationModel(ILogger<ReviewAndConfirmationModel> logger, IConfiguration configuration,
-            IAppointmentBookingService bookingService, JsonStringLocalizer localizer, IAppointmentSlipService slipService, ISlipIndex slipIndex)
+            IAppointmentBookingService bookingService, JsonStringLocalizer localizer, IAppointmentSlipService slipService, ISlipIndex slipIndex,
+            ITitleService titleService, IConsultationService consultationService)
         {
+            _titleService = titleService;
+            _consultationService = consultationService;
             _localizer = localizer;
             _slipService = slipService;
             _slipIndex = slipIndex;
@@ -34,7 +39,7 @@ namespace Book_An_Appointment1.Pages.ReviewAndConfimation
             _configuration = configuration;
             _bookingService = bookingService;
         }
-        public IActionResult OnGet()
+        public async Task<IActionResult> OnGetAsync()
         {
             _logger.LogInformation("ReviewAndConfirmation OnGet started");
 
@@ -45,6 +50,9 @@ namespace Book_An_Appointment1.Pages.ReviewAndConfimation
                 _logger.LogWarning("Session null — redirecting to Page 1");
                 return this.GoToStep(BookingStep.Appointment);
             }
+
+            // Charges for THIS patient (consultation + registration fee) → session, used by the page, popup and slip
+            await LoadChargesAsync(sessionData);
 
             // Appointment details
             Summary.HospitalName = sessionData.Hospital ?? "";
@@ -159,6 +167,10 @@ namespace Book_An_Appointment1.Pages.ReviewAndConfimation
             {
                 var apiRequest = BuildCreateAppointmentRequest(sessionData, isPayNow);
 
+                // Registered patient without a title in the HIS → titleId 0, which the HIS rejects
+                // (FOREIGN KEY fk_DoctorAppointment_TitleId → TitleMaster). Work it out from the title master first.
+                await EnsureTitleIdAsync(sessionData, apiRequest);
+
                 // ── Server Side Validation (before API call) ──
                 var errors = ValidateBookingRequest(sessionData, apiRequest);
                 if (errors.Count > 0)
@@ -174,12 +186,12 @@ namespace Book_An_Appointment1.Pages.ReviewAndConfimation
                 if (!string.Equals(result?.Status, "success", StringComparison.OrdinalIgnoreCase) ||
                     !long.TryParse(appointmentId, out var id) || id <= 0)
                 {
-                    _logger.LogWarning("CreateAppointment API failed | Message={M} ErrorCode={E}",
-                        result?.Message, result?.ErrorCode);
+                    _logger.LogWarning("CreateAppointment API failed | Message={M} ErrorCode={E} TitleId={T} PatientType={PT}",
+                        result?.Message, result?.ErrorCode, apiRequest.TitleId, sessionData.PatientType);
                     return new JsonResult(new
                     {
                         success = false,
-                        message = !string.IsNullOrWhiteSpace(result?.Message) ? result.Message : _localizer.Text("Errors.BookingFailed")
+                        message = PatientSafeMessage(result?.Message) ?? _localizer.Text("Errors.BookingFailed")
                     });
                 }
 
@@ -266,6 +278,119 @@ namespace Book_An_Appointment1.Pages.ReviewAndConfimation
             return request;
         }
 
+        // ── Charges (GetConsultationCharges for the chosen patient) ──
+        // Registered patient: UHID + GuestPateintId from VerifyPatientOTP (UHID 0 = account without registration).
+        // New patient: 0 / 0. The HIS returns the lines that apply, e.g.
+        //   CL "CONSULTATION CHARGES" (netAmount) + O "REGISTRATION FEE" (netAmount, only when registration is due).
+        // Consultation = the "CL" line; registration = every line whose name contains "REGISTRATION".
+        // API down / no CL line → consultation stays the doctor fee from page 1, registration 0 (logged).
+        private async Task LoadChargesAsync(AppointmentSessionData s)
+        {
+            var registered = s.PatientType == "registered";
+            var regNo = registered ? s.RegisteredPatient.RegistrationNo : "0";
+            var guestId = registered ? s.RegisteredPatient.GuestPatientId : "0";
+
+            // Fallback when the HIS sends no consultation line: the doctor fee shown on pages 1-2
+            if (s.DoctorFee > 0) s.ConsultationFee = s.DoctorFee;
+
+            try
+            {
+                var lines = await _consultationService.GetPatientChargesAsync(s.FacilityId, s.DoctorId, regNo, guestId);
+                if (lines == null || lines.Count == 0)
+                {
+                    _logger.LogWarning("GetConsultationCharges returned nothing | DoctorId={D} PatientType={P} — using the doctor fee", s.DoctorId, s.PatientType);
+                    s.RegistrationFee = 0;
+                }
+                else
+                {
+                    static decimal Net(Book_An_Appointment1.Models.Consultation.ConsultationItem x) =>
+                        decimal.TryParse(string.IsNullOrWhiteSpace(x.NetAmount) ? x.Price : x.NetAmount,
+                            NumberStyles.Any, CultureInfo.InvariantCulture, out var d) && d > 0 ? d : 0;
+
+                    var consultation = lines.FirstOrDefault(x => string.Equals(x.ServiceType?.Trim(), "CL", StringComparison.OrdinalIgnoreCase));
+                    if (consultation != null) s.ConsultationFee = Net(consultation);
+
+                    s.RegistrationFee = lines
+                        .Where(x => !string.Equals(x.ServiceType?.Trim(), "CL", StringComparison.OrdinalIgnoreCase) &&
+                                    (x.ServiceName ?? "").Contains("REGISTRATION", StringComparison.OrdinalIgnoreCase))
+                        .Sum(Net);
+
+                    _logger.LogInformation("Charges | DoctorId={D} PatientType={P} HasGuestId={G} Consultation={C} Registration={R}",
+                        s.DoctorId, s.PatientType, guestId != "0" && !string.IsNullOrWhiteSpace(guestId), s.ConsultationFee, s.RegistrationFee);
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "GetConsultationCharges failed | DoctorId={D} — using the doctor fee, no registration fee", s.DoctorId);
+                s.RegistrationFee = 0;
+            }
+
+            SessionHelper.SetAppointmentData(HttpContext.Session, s);
+        }
+
+        // ── Title (registered patients) ────────────────────
+        // The HIS may hold a patient without a title → titleId "0", which CreateAppointment rejects
+        // (TitleMaster foreign key). Work it out from the HIS title master (GetTitles, cached 24 h):
+        //   1. the title name the HIS sent with the patient (e.g. "Mrs.")
+        //   2. gender + age: male → "Mr." (under 18: "Master"), female → "Ms." (under 18: "Baby"),
+        //      falling back to any title of that gender ("M" / "F") in the master
+        // Nothing found (or the title list cannot be read) → titleId stays 0 and ValidateBookingRequest stops it.
+        private async Task EnsureTitleIdAsync(AppointmentSessionData s, CreateAppointmentRequest r)
+        {
+            if (int.TryParse(r.TitleId, out var current) && current > 0) return;
+
+            List<Book_An_Appointment1.Models.PatientTitle.TitleItem>? titles = null;
+            try { titles = (await _titleService.GetTitlesAsync())?.TitleList; }
+            catch (Exception ex) { _logger.LogWarning(ex, "Title list unavailable — titleId cannot be worked out"); }
+            if (titles == null || titles.Count == 0) return;
+
+            static string Norm(string? x) => (x ?? "").Trim().TrimEnd('.').ToUpperInvariant();
+            Book_An_Appointment1.Models.PatientTitle.TitleItem? ByName(params string[] names) =>
+                titles.FirstOrDefault(t => t.TitleId > 0 && names.Any(n => Norm(t.Name) == Norm(n)));
+
+            var name = s.PatientType == "registered" ? s.RegisteredPatient.TitleName : s.NewPatient.TitleName;
+            var title = string.IsNullOrWhiteSpace(name) ? null : ByName(name);
+            var how = "title name";
+
+            if (title == null)
+            {
+                var gender = (s.PatientType == "registered" ? s.RegisteredPatient.Gender : s.NewPatient.Gender)?.Trim() ?? "";
+                var dob = ParseDate(r.Dob);
+                var child = dob != null && dob.Value.AddYears(18) > DateTime.Today;
+                var g = gender.StartsWith("M", StringComparison.OrdinalIgnoreCase) ? "M"
+                      : gender.StartsWith("F", StringComparison.OrdinalIgnoreCase) ? "F" : "";
+
+                title = g switch
+                {
+                    "M" => (child ? ByName("Master") : null) ?? ByName("Mr") ?? titles.FirstOrDefault(t => t.TitleId > 0 && Norm(t.Gender) == "M"),
+                    "F" => (child ? ByName("Baby") : null) ?? ByName("Ms", "Mrs") ?? titles.FirstOrDefault(t => t.TitleId > 0 && Norm(t.Gender) == "F"),
+                    _ => null
+                };
+                how = "gender";
+            }
+
+            if (title != null)
+            {
+                r.TitleId = title.TitleId.ToString(CultureInfo.InvariantCulture);
+                _logger.LogInformation("CreateAppointment — patient had no titleId, using TitleId={T} (from {How})", title.TitleId, how);
+            }
+            else
+            {
+                _logger.LogWarning("CreateAppointment — patient has no titleId and none could be worked out | PatientType={P}", s.PatientType);
+            }
+        }
+
+        // Text from a failed CreateAppointment that may be shown to the patient. Database / technical errors
+        // (SQL statements, constraints, exceptions) are logged but never shown — they confuse patients and
+        // reveal internals. null → the caller shows the generic "booking failed" message.
+        private static string? PatientSafeMessage(string? apiMessage)
+        {
+            var m = apiMessage?.Trim();
+            if (string.IsNullOrEmpty(m)) return null;
+            return Regex.IsMatch(m, @"\b(INSERT|UPDATE|DELETE|SELECT)\b|constraint|FOREIGN KEY|PRIMARY KEY|database|dbo\.|SQL|exception|stack ?trace|null reference|object reference|timeout expired",
+                RegexOptions.IgnoreCase) ? null : m;
+        }
+
         // ── Validation Helpers ─────────────────────────────
         private List<string> ValidateBookingRequest(AppointmentSessionData s, CreateAppointmentRequest r)
         {
@@ -304,6 +429,10 @@ namespace Book_An_Appointment1.Pages.ReviewAndConfimation
                                  s.RegisteredPatient.SelectedIndex >= s.RegisteredPatient.PatientList.Count))
                 errors.Add(_localizer.Text("Errors.RegisteredNotFound"));
 
+            // Registered patient whose title could not be worked out (EnsureTitleIdAsync) — the HIS would reject it
+            if (isRegistered && (!int.TryParse(r.TitleId, out var regTitle) || regTitle <= 0))
+                errors.Add(_localizer.Text("Errors.PatientTitleMissing"));
+
             if (!isRegistered)
             {
                 if (r.TitleId == "0" || string.IsNullOrWhiteSpace(r.TitleId))
@@ -334,7 +463,9 @@ namespace Book_An_Appointment1.Pages.ReviewAndConfimation
         {
             var isRegistered = s.PatientType == "registered";
             var slot = ParseDate(s.SlotTime);
-            var total = Fee.Total(s.ConsultationFee, isRegistered ? 0 : s.RegistrationFee);   // whole rupees, as shown on Review
+            // whole rupees, as shown on Review. Registration fee = what GetConsultationCharges returned for this
+            // patient (0 when not due) — for registered patients too (UHID 0 = account without registration)
+            var total = Fee.Total(s.ConsultationFee, s.RegistrationFee);
 
             return new BookedAppointmentViewModel
             {

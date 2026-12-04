@@ -90,7 +90,7 @@ namespace Book_An_Appointment1.Pages.Appointment
             Form.Specialisation = SessionData.Specialisation;
             Form.Hospital = SessionData.Hospital;
             Form.SlotDisplayText = AppointmentModel.FormatSlotDisplay(SessionData.SlotTime);
-            Form.ConsultationFee = SessionData.ConsultationFee;
+            Form.ConsultationFee = SessionData.DoctorFee > 0 ? SessionData.DoctorFee : SessionData.ConsultationFee;   // doctor card: GetDoctorList doctorFee
             Form.RegistrationFee = SessionData.RegistrationFee;
 
             // Common
@@ -1166,7 +1166,7 @@ namespace Book_An_Appointment1.Pages.Appointment
             Form.Specialisation = sessionData.Specialisation;
             Form.Hospital = sessionData.Hospital;
             Form.SlotDisplayText = AppointmentModel.FormatSlotDisplay(sessionData.SlotTime);
-            Form.ConsultationFee = sessionData.ConsultationFee;
+            Form.ConsultationFee = sessionData.DoctorFee > 0 ? sessionData.DoctorFee : sessionData.ConsultationFee;   // doctor card: GetDoctorList doctorFee
             Form.RegistrationFee = sessionData.RegistrationFee;
 
             // Config

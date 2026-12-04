@@ -17,6 +17,10 @@ namespace Book_An_Appointment1.ViewModule
         public string SlotDate { get; set; } = "";
         public string SlotTime { get; set; } = "";
         public string SlotDisplayText { get; set; } = "";
+        // Doctor fee from GetDoctorList "doctorFee" — shown on pages 1 and 2
+        public decimal DoctorFee { get; set; }
+        // Amounts charged for the chosen patient — GetConsultationCharges on the Review page
+        // (consultation "CL" netAmount + REGISTRATION FEE netAmount); used by Review, booked popup and slip
         public decimal ConsultationFee { get; set; }
         public decimal RegistrationFee { get; set; }
 

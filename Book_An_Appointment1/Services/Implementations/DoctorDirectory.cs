@@ -92,19 +92,21 @@ namespace Book_An_Appointment1.Services.Implementations
             var key = $"doctor-fee:{facilityId}:{doctor.DoctorId}";
             if (_cache.TryGetValue(key, out decimal? cached)) return cached;
 
-            decimal? fee = null;
-            try
+            // Same fee as the booking page: GetDoctorList "doctorFee"; the Consultation API only when it is missing
+            decimal? fee = ParseMoney(doctor.DoctorFee);
+            if (fee == null)
             {
-                var item = (await _consultationService.GetConsultationFeeAsync(facilityId, doctor.DoctorId))?
-                    .FirstOrDefault(x => x.ServiceType == "CL");
-                fee = ParseMoney(item?.NetAmount) ?? ParseMoney(item?.Price);
+                try
+                {
+                    var item = (await _consultationService.GetConsultationFeeAsync(facilityId, doctor.DoctorId))?
+                        .FirstOrDefault(x => x.ServiceType == "CL");
+                    fee = ParseMoney(item?.NetAmount) ?? ParseMoney(item?.Price);
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Consultation fee lookup failed | DoctorId={D}", doctor.DoctorId);
+                }
             }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "Consultation fee lookup failed | DoctorId={D}", doctor.DoctorId);
-            }
-
-            fee ??= ParseMoney(doctor.DoctorFee);
             _cache.Set(key, fee, FoundFor);
             return fee;
         }
